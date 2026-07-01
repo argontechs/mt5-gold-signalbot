@@ -27,7 +27,7 @@ def add_scalp_indicators(df, atr_n=14):
 
 
 class Scalper(Strategy):
-    size_frac = 0.9
+    size_units = 10
 
     def init(self):
         pass
@@ -41,16 +41,16 @@ class Scalper(Strategy):
         s = scalp_score({"rsi2": self.data.rsi2[-1], "hour": int(self.data.hour[-1])})
         price = self.data.Close[-1]
         if s == 1:
-            self.buy(size=self.size_frac, sl=price - atr, tp=price + atr)
+            self.buy(size=self.size_units, sl=price - atr, tp=price + atr)
         elif s == -1:
-            self.sell(size=self.size_frac, sl=price + atr, tp=price - atr)
+            self.sell(size=self.size_units, sl=price + atr, tp=price - atr)
 
 
 def run_scalp_backtest(df, spread_usd=0.38, comm_slip_frac=0.00002,
-                       size_frac=0.9, cash=5000, margin=0.02):
+                       size_units=10, cash=1_000_000):
     approx_price = float(df["Close"].median())
-    Scalper.size_frac = size_frac
+    Scalper.size_units = size_units
     bt = Backtest(df, Scalper, cash=cash, spread=spread_usd / approx_price,
-                  commission=comm_slip_frac, margin=margin, trade_on_close=False,
+                  commission=comm_slip_frac, margin=1.0, trade_on_close=False,
                   exclusive_orders=True, finalize_trades=True)
     return bt.run()

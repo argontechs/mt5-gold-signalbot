@@ -26,7 +26,7 @@ def prepare(entry_df, h1_df, breakout_lookback=20):
 class Confluence(Strategy):
     atr_mult = 2.0
     rr = 2.0
-    size_frac = 0.9
+    size_units = 10  # fixed units, no compounding/leverage — clean per-trade edge signal
 
     def init(self):
         pass
@@ -47,9 +47,9 @@ class Confluence(Strategy):
         price = self.data.Close[-1]
         stop_dist = self.atr_mult * atr
         if s >= 2:
-            self.buy(size=self.size_frac, sl=price - stop_dist, tp=price + self.rr * stop_dist)
+            self.buy(size=self.size_units, sl=price - stop_dist, tp=price + self.rr * stop_dist)
         elif s <= -2:
-            self.sell(size=self.size_frac, sl=price + stop_dist, tp=price - self.rr * stop_dist)
+            self.sell(size=self.size_units, sl=price + stop_dist, tp=price - self.rr * stop_dist)
 
 
 def _cost_params(df, spread_usd, comm_slip_frac):
@@ -58,12 +58,14 @@ def _cost_params(df, spread_usd, comm_slip_frac):
 
 
 def run_backtest(df, spread_usd=0.38, comm_slip_frac=0.00002,
-                 atr_mult=2.0, rr=2.0, size_frac=0.9, cash=5000, margin=0.02):
+                 atr_mult=2.0, rr=2.0, size_units=10, cash=1_000_000):
     spread_frac, comm = _cost_params(df, spread_usd, comm_slip_frac)
     Confluence.atr_mult = atr_mult
     Confluence.rr = rr
-    Confluence.size_frac = size_frac
+    Confluence.size_units = size_units
+    # margin=1.0 (no leverage), large cash + tiny fixed size => no margin blowups,
+    # equal-weighted trades => Return%/PF reflect real per-trade edge after costs.
     bt = Backtest(df, Confluence, cash=cash, spread=spread_frac, commission=comm,
-                  margin=margin, trade_on_close=False, exclusive_orders=True,
+                  margin=1.0, trade_on_close=False, exclusive_orders=True,
                   finalize_trades=True)
     return bt.run()
