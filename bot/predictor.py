@@ -3,10 +3,21 @@
 model reasons from pattern, not from recalling gold's real price history.
 """
 import json
+import os
 import re
+import shutil
 import subprocess
 
 LOOKBACK = 24
+
+
+def claude_cmd():
+    """Find the claude CLI without depending on PATH (installer puts it in ~/.local/bin)."""
+    for p in (os.path.expanduser(r"~\.local\bin\claude.exe"),
+              os.path.expanduser("~/.local/bin/claude")):
+        if os.path.exists(p):
+            return p
+    return shutil.which("claude") or "claude"
 
 KB = ("Forex knowledge you may use: trend-following (EMA 9/21/50 alignment; ADX>25 = trend), "
       "breakouts of recent highs/lows, RSI mean-reversion (>70 overbought / <30 oversold), "
@@ -52,7 +63,7 @@ def predict(snapshot, timeout=180):
               "Predict the next ~24 hours. Reply with ONLY one JSON object, no other text:\n"
               '{"dir":"BUY"|"SELL"|"NONE","conf":0-100,"sl_usd":number,"tp_usd":number,"why":"one short sentence"}')
     try:
-        out = subprocess.run(["claude", "-p", prompt], capture_output=True,
+        out = subprocess.run([claude_cmd(), "-p", prompt], capture_output=True,
                              text=True, timeout=timeout).stdout
     except Exception:
         return None
