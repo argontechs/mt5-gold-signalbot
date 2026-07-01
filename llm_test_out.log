@@ -1,0 +1,44 @@
+predicting 36 blind gold snapshots with fresh Claude instances...
+  1/36 done
+  2/36 done
+  3/36 done
+  4/36 done
+  5/36 done
+  6/36 done
+  7/36 done
+  8/36 done
+  9/36 done
+  10/36 done
+  11/36 done
+  12/36 done
+  13/36 done
+  14/36 done
+  15/36 done
+  16/36 done
+  17/36 done
+  18/36 done
+  19/36 done
+  20/36 done
+  21/36 done
+  22/36 done
+  23/36 done
+  24/36 done
+  25/36 done
+  26/36 done
+  27/36 done
+  28/36 done
+  29/36 done
+  30/36 done
+  31/36 done
+  32/36 done
+  33/36 done
+  34/36 done
+  35/36 done
+  36/36 done
+
+=== LLM GOLD PREDICTION TEST (36 valid predictions) ===
+direction correct (24h):  52.8%   (coin flip = 50%)
+trade win rate (TP<SL):    33.3%
+avg confidence claimed:    57%
+NET P&L per 0.01 lot:      $+32.55  (avg $+0.904/trade)
+NET at 0.03 lot:           $+97.65 over 36 trades
