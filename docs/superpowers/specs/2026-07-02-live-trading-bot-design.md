@@ -2,13 +2,13 @@
 
 **Date:** 2026-07-02
 **Status:** awaiting user approval
-**Decisions locked with user:** LLM predictor + learning KB · 0.03 lots fixed · $100/day loss cap · $200 equity kill-switch · 1 position max · demo bot retired (live replaces it) · `C:\MT5-Live` terminal re-logged with master password · Approach A (evolve in place)
+**Decisions locked with user:** LLM predictor + learning KB · 0.03 lots fixed · $50/day loss cap · $200 equity kill-switch · 1 position max · demo bot retired (live replaces it) · `C:\MT5-Live` terminal re-logged with master password · Approach A (evolve in place)
 
 ## 1. Goal and honest framing
 
 Auto-trade XAUUSD.stp on the STMarket-Live account #30157 (≈$394) from the ForexVPS, using the existing Claude-CLI predictor, wrapped in a knowledge base that provably changes behavior from its own trade history.
 
-**No engine we have tested has a proven edge** (scalping PF 0.76, ML gate DSR 0.016/PBO 0.70, LLM ~coin-flip on demo). This bot therefore treats risk control as the primary system and the predictor as the hypothesis under live test. The user chose the risk envelope knowingly: at 0.03 lots, the $100 daily cap ≈ 8 consecutive losing trades/day, and the $200 floor allows losing ~half the account before forced stop.
+**No engine we have tested has a proven edge** (scalping PF 0.76, ML gate DSR 0.016/PBO 0.70, LLM ~coin-flip on demo). This bot therefore treats risk control as the primary system and the predictor as the hypothesis under live test. The user chose the risk envelope knowingly: at 0.03 lots, the $50 daily cap ≈ 3–5 consecutive losing trades/day on typical gold stops, and the $200 floor allows losing ~half the account before forced stop.
 
 **What "learns as it trades" means here (and what it does not):** ~100 closed trades in 2–3 months is far too few to train a model (that is how the PBO-0.70 overfit happens). It IS enough for: (a) retrieval of similar past setups + outcomes into every prompt, (b) honest rolling self-stats shown to the LLM, (c) deterministic self-throttling gates, (d) periodic LLM-distilled "lessons" notes. Learning is **advisory to the LLM and deterministic in the gates** — no gate is ever LLM-controlled.
 
@@ -43,7 +43,7 @@ Existing demo predictions/trades **seed the KB**: retrieval and aggregates use a
 
 1. `kill_flag` not set.
 2. Equity ≥ **$200**, else set `kill_flag` + Telegram alert; only `tools/enable_live.py` clears it. (Kill switch stops NEW trades; an open position rides its broker-side SL/TP — the loop keeps running to sync/alert.)
-3. Daily loss cap: realized PnL of trades closed today (UTC) + current floating PnL > **−$100**, else no new trades until next UTC day (Telegram once).
+3. Daily loss cap: realized PnL of trades closed today (UTC) + current floating PnL > **−$50**, else no new trades until next UTC day (Telegram once).
 4. Open positions with our magic == 0 (max **1**).
 5. Spread ≤ `SPREAD_MAX_PTS` (default 60; normal ≈ 38).
 6. LLM call sanity: direction ∈ {BUY, SELL}, `conf ≥ dynamic threshold`, `2 ≤ sl_usd ≤ 20`, `2 ≤ tp_usd ≤ 40`.
