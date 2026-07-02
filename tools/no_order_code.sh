@@ -79,6 +79,7 @@ else
     FILES=()
     for cand in \
         "$REPO_ROOT/bot/signalbot.py" \
+        "$REPO_ROOT/bot/notify.py" \
         "$REPO_ROOT/bot/pricing.py" \
         "$REPO_ROOT/bot/mt5read.py" \
         "$REPO_ROOT/bot/snapshot.py" \

@@ -82,6 +82,21 @@ def _migrate_predictions(con):
     con.commit()
 
 
+DEMO_LOGIN_BACKFILL = 109093085  # pre-live rows are all from the demo account
+
+
+def _migrate_trades(con):
+    """Idempotent: ensure trades.account_login exists; backfill NULLs as the demo login.
+    Live rows write 30157 via open_trade(account_login=...). Same guarded-ALTER pattern
+    as _migrate_predictions."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(trades)").fetchall()}
+    if "account_login" not in cols:
+        con.execute("ALTER TABLE trades ADD COLUMN account_login INTEGER")
+    con.execute("UPDATE trades SET account_login=? WHERE account_login IS NULL",
+                (DEMO_LOGIN_BACKFILL,))
+    con.commit()
+
+
 def connect(db=DEFAULT_DB):
     con = sqlite3.connect(db)
     # review-#2 fix (§5.1/§6.2): WAL + busy_timeout for crash-durable concurrent read/write.
@@ -93,6 +108,7 @@ def connect(db=DEFAULT_DB):
     con.execute("PRAGMA busy_timeout=5000")
     con.executescript(SCHEMA)
     _migrate_predictions(con)   # add ref_price/ref_ts to pre-existing predictions tables
+    _migrate_trades(con)        # add account_login to pre-existing trades tables
     return con
 
 
@@ -105,6 +121,37 @@ def ensure_signals_table(con):
     con.executescript(SIGNALS_SCHEMA)
     con.commit()
     return con
+
+
+KB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS decision_context (
+    id INTEGER PRIMARY KEY, pred_id INTEGER, ts REAL,
+    rsi REAL, adx REAL, atr REAL, ema_spread REAL,
+    hour_utc INTEGER, dow INTEGER, spread_pts REAL, price REAL,
+    kb_block TEXT);
+CREATE TABLE IF NOT EXISTS lessons (
+    id INTEGER PRIMARY KEY, ts REAL, version INTEGER, text TEXT, n_closed_at INTEGER);
+CREATE TABLE IF NOT EXISTS bot_state (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def ensure_kb_tables(con):
+    """Live-bot-only tables (KB + persistent state), opt-in like ensure_signals_table
+    so the signal bot's signals.db never grows them."""
+    con.executescript(KB_SCHEMA)
+    con.commit()
+    return con
+
+
+def set_state(con, key, value):
+    con.execute("INSERT INTO bot_state(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+    con.commit()
+
+
+def get_state(con, key, default=None):
+    row = con.execute("SELECT value FROM bot_state WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
 
 
 def log_prediction(con, direction, conf, sl_usd, tp_usd, reasoning="", snapshot="", ts=None,
@@ -121,11 +168,13 @@ def log_prediction(con, direction, conf, sl_usd, tp_usd, reasoning="", snapshot=
     return cur.lastrowid
 
 
-def open_trade(con, pred_id, symbol, direction, lots, entry, sl, tp, ticket, ts=None):
+def open_trade(con, pred_id, symbol, direction, lots, entry, sl, tp, ticket, ts=None,
+               account_login=None):
     cur = con.execute(
-        "INSERT INTO trades(pred_id,symbol,direction,lots,entry,sl,tp,ticket,ts_open,status)"
-        " VALUES(?,?,?,?,?,?,?,?,?,'open')",
-        (pred_id, symbol, direction, lots, entry, sl, tp, ticket, ts or time.time()))
+        "INSERT INTO trades(pred_id,symbol,direction,lots,entry,sl,tp,ticket,ts_open,status,"
+        "account_login) VALUES(?,?,?,?,?,?,?,?,?,'open',?)",
+        (pred_id, symbol, direction, lots, entry, sl, tp, ticket, ts or time.time(),
+         account_login))
     con.commit()
     return cur.lastrowid
 
@@ -136,8 +185,12 @@ def close_trade(con, ticket, exit_price, pnl, ts=None):
     con.commit()
 
 
-def stats(con):
-    rows = con.execute("SELECT pnl,ts_close FROM trades WHERE status='closed' ORDER BY ts_close").fetchall()
+def stats(con, account_login=None):
+    where, args = "", ()
+    if account_login is not None:
+        where, args = " AND account_login=?", (account_login,)
+    rows = con.execute("SELECT pnl,ts_close FROM trades WHERE status='closed'" + where +
+                       " ORDER BY ts_close", args).fetchall()
     pnls = [r[0] for r in rows]
     n, wins = len(pnls), sum(1 for p in pnls if p > 0)
     total = sum(pnls)
@@ -145,7 +198,8 @@ def stats(con):
     for p, t in rows:
         cum += p
         equity.append({"ts": t, "equity": round(cum, 2)})
-    open_n = con.execute("SELECT COUNT(*) FROM trades WHERE status='open'").fetchone()[0]
+    open_n = con.execute("SELECT COUNT(*) FROM trades WHERE status='open'" + where,
+                         args).fetchone()[0]
     return {
         "closed_trades": n,
         "open_trades": open_n,

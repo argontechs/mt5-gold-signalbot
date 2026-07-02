@@ -50,6 +50,7 @@ from bot import signal_core
 from bot import snapshot as snapshot_mod
 from bot import pusher as pusher_mod
 from bot import llm_budget
+from bot.notify import send_telegram  # shared, order-free (env read at call time)
 from bot.pricing import sl_tp_prices
 from bot.predictor import build_snapshot, guarded_predict, PredictorUnavailable  # noqa: F401
 
@@ -97,8 +98,6 @@ EXPECTED_LOGIN = os.environ.get("SIGNAL_EXPECTED_LOGIN")   # required in product
 ALLOW_LIVE_TRADE = os.environ.get("SIGNAL_ALLOW_LIVE", "").lower() in ("1", "true", "yes")
 SYMBOLS = [s.strip() for s in os.environ.get("SIGNAL_SYMBOLS", "XAUUSD.stp").split(",") if s.strip()]
 
-TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
-TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 PUSH_URL = os.environ.get("MT5_PUSH_URL", "https://mt5.argontechs.dev/ingest")
 PUSH_TOKEN = os.environ.get("MT5_PUSH_TOKEN", "")
 
@@ -203,20 +202,6 @@ def build_outcome_message(symbol, sig, outcome, exit_px, r_mult, reason, stats, 
     lines.append(NO_EDGE_LINE)
     lines.append(FOOTER)
     return "\n".join(lines)
-
-
-def send_telegram(text):
-    """Default delivery — push to the user's own Telegram bot; console fallback if unconfigured.
-    The token is NEVER interpolated into a logged URL or exception (§5.6 MED)."""
-    if not (TG_TOKEN and TG_CHAT):
-        print("[signal] (Telegram not set) ->\n" + text)
-        return
-    data = urllib.parse.urlencode({"chat_id": TG_CHAT, "text": text}).encode()
-    url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
-    try:
-        urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=15)
-    except Exception as ex:
-        log.warning("[signal] telegram send failed: %s", type(ex).__name__)  # no token/text
 
 
 # ============================================================================================
