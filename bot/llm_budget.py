@@ -178,7 +178,7 @@ class Budget:
         Returns True (slot recorded) or False (denied — nothing recorded, no claw-back).
         `priority` is accepted for API compatibility; the reserve is keyed on `caller`.
         """
-        demo = (caller == "demo")
+        demo = (caller in ("demo", "live"))   # the live bot replaced the demo bot (spec §2)
         with budget_lock(self.lock_path):
             now = self._now()
             calls, n_window, n_week, n_day_signal = self._counts(self._read(), now)
