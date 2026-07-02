@@ -51,6 +51,7 @@ def push(snapshot_dict, url, token, prev_token=None, timeout=DEFAULT_TIMEOUT_S):
     body = serialize(snapshot_dict)                       # serialize ONCE
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "mt5-pusher/1.0")   # default 'Python-urllib' is WAF-blocked by some proxies
     req.add_header("X-Signature", "sha256=" + _sign(body, token))   # sign the EXACT bytes sent
     req.add_header("X-Timestamp", str(int(time.time())))
     if prev_token:
