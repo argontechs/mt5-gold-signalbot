@@ -26,7 +26,6 @@ def main():
     from bot.executor import pick_filling
     from bot.live_run import startup_checks, LIVE_LOGIN
     from bot.llm_budget import default_budget
-    from bot.notify import send_telegram
     from bot.risk import LOTS
 
     sym_box = {}
@@ -69,12 +68,23 @@ def main():
     check("claude budget file", lambda: default_budget().describe())
 
     def _telegram():
+        # send directly (NOT via notify.send_telegram, which swallows delivery errors) so a
+        # bad token/chat_id fails the check with the API's own explanation, e.g. "chat not found"
+        import urllib.error
+        import urllib.parse
+        import urllib.request
         token = os.environ.get("TELEGRAM_TOKEN")
         chat_id = os.environ.get("TELEGRAM_CHAT_ID")
         if not token or not chat_id:
             raise RuntimeError("TELEGRAM_TOKEN and/or TELEGRAM_CHAT_ID not set")
-        send_telegram("✅ live-bot preflight OK")
-        return "notification sent"
+        data = urllib.parse.urlencode({"chat_id": chat_id, "text": "✅ live-bot preflight OK"}).encode()
+        try:
+            urllib.request.urlopen(urllib.request.Request(
+                f"https://api.telegram.org/bot{token}/sendMessage", data=data), timeout=15)
+        except urllib.error.HTTPError as e:
+            body = e.read()[:200].decode("utf-8", "replace")  # API error text; never contains the token
+            raise RuntimeError(f"telegram rejected the send: HTTP {e.code} — {body}") from None
+        return "delivered"
 
     check("telegram ping", _telegram)
 
