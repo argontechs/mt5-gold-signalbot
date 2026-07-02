@@ -1,0 +1,66 @@
+"""Deterministic pre-trade gates for the LIVE bot (spec §4). Pure stdlib, no MT5.
+
+These gates are the primary safety system: the LLM (and its lessons) is advisory ONLY —
+nothing in this module reads LLM output except the call sanity gate, and no lesson text
+can alter a constant. First failing gate wins; every rejection reason is journaled upstream.
+"""
+
+LOTS = 0.03
+DAILY_CAP_USD = 50.0
+EQUITY_FLOOR_USD = 200.0
+MAX_POSITIONS = 1
+SPREAD_MAX_PTS = 60
+SL_MIN, SL_MAX = 2.0, 20.0
+TP_MIN, TP_MAX = 2.0, 40.0
+BASE_CONF = 60
+
+
+def check_gates(*, kill_flag, equity, realized_today, floating, open_positions,
+                spread_pts, call, conf_min):
+    """Ordered gates (spec §4). Returns (ok, reason). `call` is the predictor dict or None."""
+    if kill_flag:
+        return False, "kill_flag"
+    if equity < EQUITY_FLOOR_USD:
+        return False, "equity_floor"
+    if realized_today + floating <= -DAILY_CAP_USD:
+        return False, "daily_cap"
+    if open_positions >= MAX_POSITIONS:
+        return False, "max_positions"
+    if spread_pts > SPREAD_MAX_PTS:
+        return False, "spread"
+    if not call or call.get("direction") not in ("BUY", "SELL"):
+        return False, "no_call"
+    if call["conf"] < conf_min:
+        return False, f"conf<{conf_min}"
+    if not (SL_MIN <= call["sl_usd"] <= SL_MAX):
+        return False, "sl_bounds"
+    if not (TP_MIN <= call["tp_usd"] <= TP_MAX):
+        return False, "tp_bounds"
+    return True, "ok"
+
+
+def dynamic_conf_min(hit_rate, prev=BASE_CONF):
+    """Self-throttle (spec §4): rolling last-20 scored hit-rate -> required confidence.
+    None (insufficient scored sample) -> BASE_CONF. 0.45-0.50 is a hysteresis band that
+    holds the previous threshold so the gate doesn't flap around 45%."""
+    if hit_rate is None:
+        return BASE_CONF
+    if hit_rate < 0.40:
+        return 75
+    if hit_rate < 0.45:
+        return 70
+    if hit_rate >= 0.50:
+        return BASE_CONF
+    return prev
+
+
+if __name__ == "__main__":  # runnable self-check
+    ok, r = check_gates(kill_flag=False, equity=390, realized_today=0, floating=0,
+                        open_positions=0, spread_pts=38,
+                        call={"direction": "BUY", "conf": 65, "sl_usd": 5, "tp_usd": 10},
+                        conf_min=60)
+    assert (ok, r) == (True, "ok"), (ok, r)
+    assert check_gates(kill_flag=True, equity=390, realized_today=0, floating=0,
+                       open_positions=0, spread_pts=38, call=None, conf_min=60)[1] == "kill_flag"
+    assert dynamic_conf_min(0.39) == 75 and dynamic_conf_min(None) == 60
+    print("risk self-check OK")
