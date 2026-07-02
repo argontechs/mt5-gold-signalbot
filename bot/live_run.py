@@ -161,6 +161,14 @@ def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
     bad_bucket = (f"{sess}:{call['direction']}" if risk.blocked_bucket(
         call["direction"], sess, kb.bucket_hit_rates(con, bars)) else None)
 
+    recent = con.execute(
+        "SELECT pnl, ts_close FROM trades WHERE status='closed' AND account_login=? "
+        "ORDER BY ts_close DESC LIMIT ?", (LIVE_LOGIN, risk.LOSS_STREAK_N)).fetchall()
+    streak = risk.loss_streak_paused([r[0] for r in recent],
+                                     recent[0][1] if recent else 0, now)
+    atr = df["atr"]
+    low_vol = not (float(atr.iloc[-1]) > float(atr.iloc[-21:-1].mean()))
+
     ok, reason = risk.check_gates(
         kill_flag=journal.get_state(con, "kill_flag") == "1",
         equity=mt5.account_info().equity,
@@ -168,7 +176,8 @@ def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
         floating=floating_pnl(mt5, sym),
         open_positions=open_positions(mt5, sym),
         spread_pts=spread_points(mt5, sym),
-        call=call, conf_min=conf_min, hour_utc=feats["hour_utc"], bad_bucket=bad_bucket)
+        call=call, conf_min=conf_min, hour_utc=feats["hour_utc"], bad_bucket=bad_bucket,
+        loss_streak=streak, low_vol=low_vol)
     if not ok:
         print(f"[live] gate rejected: {reason} ({call['direction']} conf{call['conf']:.0f})")
         if reason == "daily_cap" and journal.get_state(con, "daily_cap_day") != str(int(now // 86_400)):

@@ -51,6 +51,8 @@ Existing demo predictions/trades **seed the KB**: retrieval and aggregates use a
 
 **Tier-1 cost-hygiene amendment (2026-07-02, user-approved):** SL floor raised $2→$4 (~10× spread; the fixed $0.38/oz toll is a 19% handicap on a $2 stop), spread ceiling tightened 60→48 pts (normal ≈38), new gate `rr<1.5` (TP ≥ 1.5× SL so wider targets amortize the spread), new gate `rollover` (no entries 21:00–22:59 UTC — NY close/daily rollover thin book). All deterministic; `check_gates` gains a required `hour_utc` argument.
 
+**User-strategy risk rules (2026-07-02, from the user's strategy doc):** `loss_streak` gate — 3 consecutive losing closes pause new entries until the next 8h session block; `low_vol` gate — skip when ATR14 is not above its 20-bar mean ("avoid low volatility"). Both trade-removing only. Tier-2 bucket gate (`bucket:<Session:DIR>`) blocks any (direction, session) bucket at ≥20 scored samples with <35% hit rate — thresholds pre-registered before live data existed.
+
 **Dynamic confidence threshold (deterministic learning):** base 60. Over the last 20 scored predictions (via `score_predictions` logic): hit-rate < 45% → 70; < 40% → 75; recovery to ≥ 50% → back to 60. Pure table-driven function, unit-tested.
 
 Every gate rejection is journaled with its reason — skips are data too.

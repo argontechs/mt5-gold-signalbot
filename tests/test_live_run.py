@@ -105,7 +105,8 @@ def _decide(con, mt5, call, placed):
     import pandas as pd
     df = pd.DataFrame({"Close": [4001.0] * 30, "High": [4002.0] * 30, "Low": [4000.0] * 30,
                        "ema_fast": [4001.0] * 30, "ema_slow": [4000.0] * 30,
-                       "rsi": [60.0] * 30, "atr": [5.0] * 30, "adx": [30.0] * 30},
+                       "rsi": [60.0] * 30, "atr": [5.0] * 29 + [6.0],  # expanding: vol gate passes
+                       "adx": [30.0] * 30},
                       index=pd.date_range("2026-07-02", periods=30, freq="h", tz="UTC"))
     return live_run.decide_and_trade(
         mt5, con, "XAUUSD.stp", df,

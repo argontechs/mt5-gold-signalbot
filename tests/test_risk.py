@@ -9,7 +9,7 @@ GOOD_CALL = {"direction": "BUY", "conf": 65.0, "sl_usd": 5.0, "tp_usd": 10.0, "w
 def _gates(**over):
     base = dict(kill_flag=False, equity=390.0, realized_today=0.0, floating=0.0,
                 open_positions=0, spread_pts=38.0, call=dict(GOOD_CALL), conf_min=60,
-                hour_utc=10)
+                hour_utc=10, bad_bucket=None, loss_streak=False, low_vol=False)
     base.update(over)
     return risk.check_gates(**base)
 
@@ -27,6 +27,8 @@ def test_happy_path_passes():
     (dict(spread_pts=49.0), "spread"),
     (dict(hour_utc=21), "rollover"),
     (dict(hour_utc=22), "rollover"),
+    (dict(loss_streak=True), "loss_streak"),
+    (dict(low_vol=True), "low_vol"),
     (dict(call=None), "no_call"),
     (dict(call={**GOOD_CALL, "direction": "NONE"}), "no_call"),
     (dict(call={**GOOD_CALL, "conf": 59.0}), "conf<60"),
@@ -69,6 +71,18 @@ def test_blocked_bucket_preregistered_thresholds():
     assert not risk.blocked_bucket("BUY", "London", stats)
     assert not risk.blocked_bucket("BUY", "Asia", {("BUY", "Asia"): (6, 19)})   # n<20
     assert not risk.blocked_bucket("BUY", "Asia", {("BUY", "Asia"): (7, 20)})   # 35% not <35%
+
+
+def test_loss_streak_paused_until_next_session():
+    sess = 8 * 3600
+    close_ts = 10 * sess + 3600                  # a loss 1h into a session block
+    losses = [-3.0, -5.0, -1.0]                  # newest-first, 3 straight losses
+    assert risk.loss_streak_paused(losses, close_ts, close_ts + 60)          # paused now
+    assert risk.loss_streak_paused(losses, close_ts, 11 * sess - 1)          # still same block
+    assert not risk.loss_streak_paused(losses, close_ts, 11 * sess)          # next session ok
+    assert not risk.loss_streak_paused([-3.0, +2.0, -1.0], close_ts, close_ts + 60)  # win breaks it
+    assert not risk.loss_streak_paused([-3.0, -5.0], close_ts, close_ts + 60)        # only 2 closes
+    assert not risk.loss_streak_paused([], 0, 0)
 
 
 def test_dynamic_conf_min_ladder_and_hysteresis():
