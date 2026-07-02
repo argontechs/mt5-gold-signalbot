@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-02
 **Status:** awaiting user approval
-**Decisions locked with user:** LLM predictor + learning KB · 0.03 lots fixed · $50/day loss cap · $200 equity kill-switch · 1 position max · demo bot retired (live replaces it) · `C:\MT5-Live` terminal re-logged with master password · Approach A (evolve in place)
+**Decisions locked with user:** LLM predictor + learning KB · 0.03 lots fixed · $50/day loss cap · $200 equity kill-switch · 1 position max · demo bot retired (live replaces it) · live bot runs on the DEFAULT terminal (`C:\Program Files\MetaTrader 5\terminal64.exe`, ex-demo) re-logged to #30157 with the master password; the signal bot keeps `C:\MT5-Live` on the investor read-only password · Approach A (evolve in place)
 
 ## 1. Goal and honest framing
 
@@ -80,11 +80,11 @@ Telegram notifies on: order opened, order rejected, trade closed, daily cap hit,
 ## 7. Rollout
 
 **User's physical checklist (the only manual steps):**
-1. RDP to the VPS → `C:\MT5-Live\terminal64.exe` → File → Login to Trade Account → account `30157`, **master password**, server STMarket-Live.
-2. Enable **AutoTrading** (toolbar button) + Tools → Options → Expert Advisors → allow algorithmic trading.
-3. Stop the demo bot process/Task-Scheduler entry.
+1. Stop the demo bot process/Task-Scheduler entry (its terminal is about to become the live one).
+2. RDP to the VPS → **default terminal** `C:\Program Files\MetaTrader 5\terminal64.exe` → File → Login to Trade Account → account `30157`, **master password**, server STMarket-Live. (`C:\MT5-Live` stays untouched on the investor password for the signal bot.)
+3. Enable **AutoTrading** (toolbar button) + Tools → Options → Expert Advisors → allow algorithmic trading.
 
-**Deploy:** `git pull` on VPS → set env (`LIVE_MT5_PATH`, `LIVE_EXPECTED_LOGIN=30157`, `LIVE_TRADING=YES`, existing `TELEGRAM_*`) → run `tools/preflight_live.py`, which checks with NO LLM call: terminal attach at pinned path, login/REAL/trade_allowed, symbol + filling mask, `order_check` margin for 0.03 lots, DB migration dry-run, budget file, Telegram ping. All green → start `live_run.py` supervised (user watching Telegram) for the first session → then Task Scheduler auto-start. Checklist appended to `docs/deploy-checklist.md`.
+**Deploy:** `git pull` on VPS → set env (`LIVE_MT5_PATH=C:\Program Files\MetaTrader 5\terminal64.exe`, `LIVE_EXPECTED_LOGIN=30157`, `LIVE_TRADING=YES`, existing `TELEGRAM_*`) → run `tools/preflight_live.py`, which checks with NO LLM call: terminal attach at pinned path, login/REAL/trade_allowed, symbol + filling mask, `order_check` margin for 0.03 lots, DB migration dry-run, budget file, Telegram ping. All green → start `live_run.py` supervised (user watching Telegram) for the first session → then Task Scheduler auto-start. Checklist appended to `docs/deploy-checklist.md`.
 
 ## 8. Testing
 
