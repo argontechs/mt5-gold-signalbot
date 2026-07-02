@@ -97,8 +97,7 @@ def _str(x, name):
 def _validate_position(p):
     if not isinstance(p, dict):
         raise ValueError("position not an object")
-    if p.get("symbol") not in SYMBOL_ALLOWLIST:
-        raise ValueError("position symbol not allowed")
+    _str(p.get("symbol"), "symbol")          # account mirror: accept any symbol the user trades
     if p.get("type") not in SIDE_ALLOWLIST:
         raise ValueError("position type invalid")
     _int(p.get("ticket"), "ticket")
@@ -116,8 +115,7 @@ def _validate_position(p):
 def _validate_deal(d):
     if not isinstance(d, dict):
         raise ValueError("deal not an object")
-    if d.get("symbol") not in SYMBOL_ALLOWLIST:
-        raise ValueError("deal symbol not allowed")
+    _str(d.get("symbol"), "symbol")          # account mirror: accept any symbol the user trades
     if d.get("type") not in SIDE_ALLOWLIST:
         raise ValueError("deal type invalid")
     _int(d.get("deal_id"), "deal_id")

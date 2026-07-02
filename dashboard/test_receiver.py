@@ -180,9 +180,20 @@ def schema_not_1_400():
 
 
 @test
-def bad_symbol_400():
+def any_symbol_accepted_200():
+    # account mirror shows ALL symbols the user trades, not just gold
     snap = valid_snapshot()
     snap["open_positions"][0]["symbol"] = "EURUSD"
+    body = body_of(snap)
+    code, _ = post_ingest(body, make_signature(body, TOKEN))
+    assert code == 200, code
+
+
+@test
+def invalid_symbol_type_400():
+    # a non-string symbol is still rejected
+    snap = valid_snapshot()
+    snap["open_positions"][0]["symbol"] = 12345
     body = body_of(snap)
     code, _ = post_ingest(body, make_signature(body, TOKEN))
     assert code == 400, code
