@@ -1,5 +1,28 @@
-.venv/
+# Secrets & env — never commit
+.env
+.env.*
+*.env
+
+# Databases (bot_journal.db, signals.db, etc.) — data, not code
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite*
+
+# Python bytecode / caches
 __pycache__/
 *.pyc
-data/
 .pytest_cache/
+
+# Virtualenv
+.venv/
+
+# Data & scratch dirs
+data/
+scratch/
+tmp/
+.scratch/
+.DS_Store

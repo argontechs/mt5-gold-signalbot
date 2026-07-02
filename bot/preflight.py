@@ -2,11 +2,13 @@
 Connects, resolves gold, confirms it's a demo, pulls recent bars + indicators, and prints
 the exact snapshot the LLM would see. Run on the VPS:  py -m bot.preflight
 """
+import os
 import MetaTrader5 as mt5
-from bot.run import resolve_symbol, recent_df
+from bot.mt5read import resolve_symbol, recent_df
 from bot.predictor import build_snapshot
 
-if not mt5.initialize():
+_PATH = os.environ.get("DEMO_MT5_PATH", "")  # opt-in: pin to the demo terminal if two are running
+if not (mt5.initialize(path=_PATH) if _PATH else mt5.initialize()):
     raise SystemExit(f"initialize failed: {mt5.last_error()}")
 
 acct = mt5.account_info()

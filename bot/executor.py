@@ -1,6 +1,15 @@
 """MT5 order execution for the demo bot. The MT5-specific calls run only on the VPS;
 the price/filling logic is pure and unit-tested here so it's correct before it trades.
+
+`sl_tp_prices` now lives in bot/pricing.py (order-free) and is re-imported here so the demo
+bot keeps calling `executor.sl_tp_prices` exactly as before, while the read-only signal
+surface can import the pure function without ever touching this order-placing module.
 """
+try:
+    from bot.pricing import sl_tp_prices
+except ImportError:  # running as `python3 bot/executor.py` (bot/ is on sys.path, not the repo root)
+    from pricing import sl_tp_prices
+
 
 def pick_filling(bitmask):
     """Map symbol_info.filling_mode bitmask -> filling tag. XAUUSD.stp reported 3 (FOK+IOC).
@@ -10,12 +19,6 @@ def pick_filling(bitmask):
     if bitmask & 1:      # SYMBOL_FILLING_FOK
         return "FOK"
     return "RETURN"
-
-
-def sl_tp_prices(direction, entry, sl_usd, tp_usd):
-    """Absolute SL/TP prices from the entry and $-distances. BUY: SL below/TP above; SELL mirror."""
-    d = 1 if direction == "BUY" else -1
-    return entry - d * abs(sl_usd), entry + d * abs(tp_usd)
 
 
 def place_order(symbol, direction, lots, sl_usd, tp_usd, magic, deviation=20):

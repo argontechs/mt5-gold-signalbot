@@ -25,6 +25,40 @@ KB = ("Forex knowledge you may use: trend-following (EMA 9/21/50 alignment; ADX>
       "Only take a trade when the setup is genuinely clear; otherwise return NONE.")
 
 
+class PredictorUnavailable(Exception):
+    """The predictor could not produce a verdict because the `claude` CLI failed as a
+    transport (non-zero exit, TimeoutExpired, or a recognizable rate-limit/refusal in
+    stderr). This is DISTINCT from a clean run that simply found no confident setup —
+    that returns None/FLAT ("no signal"). Callers drive the exponential LLM cooldown
+    (§4.1a) off this exception so quota can recover; a quiet market must never be
+    mistaken for a broken predictor.
+    """
+
+
+# Substrings that mark stderr as a transport throttle/refusal rather than a quiet
+# market. Matched case-insensitively against the CLI's stderr only.
+_UNAVAILABLE_MARKERS = (
+    "rate limit", "rate-limit", "ratelimit",
+    "usage limit", "quota", "429", "too many requests",
+    "overloaded", "capacity", "try again later",
+    "service unavailable", "503", "403", "forbidden",
+    "refused", "refusal",
+)
+
+
+def _looks_unavailable(stderr):
+    """True when stderr reads like a throttle/refusal (not a quiet market)."""
+    s = (stderr or "").lower()
+    return any(m in s for m in _UNAVAILABLE_MARKERS)
+
+
+def _short(text, n=200):
+    """Truncate CLI output for exception/log messages (keeps them small; no secrets
+    are interpolated — only the CLI's own stderr text, trimmed)."""
+    s = " ".join((text or "").split())
+    return s[:n]
+
+
 def build_snapshot(df):
     """df: recent bars (>=LOOKBACK+1) with Close/High/Low + ema_fast/ema_slow/rsi/atr/adx.
     Returns (snapshot_text, current_price)."""
@@ -57,23 +91,123 @@ def _parse(out):
         return None
 
 
+def _build_prompt(snapshot):
+    return (f"You are an expert forex trader. {KB}\n\n{snapshot}\n\n"
+            "Predict the next ~24 hours. Reply with ONLY one JSON object, no other text:\n"
+            '{"dir":"BUY"|"SELL"|"NONE","conf":0-100,"sl_usd":number,"tp_usd":number,"why":"one short sentence"}')
+
+
 def predict(snapshot, timeout=180):
-    """Call the Claude CLI (subscription) for a trade call. Returns dict or None."""
-    prompt = (f"You are an expert forex trader. {KB}\n\n{snapshot}\n\n"
-              "Predict the next ~24 hours. Reply with ONLY one JSON object, no other text:\n"
-              '{"dir":"BUY"|"SELL"|"NONE","conf":0-100,"sl_usd":number,"tp_usd":number,"why":"one short sentence"}')
+    """Call the Claude CLI (subscription) for a trade call. Returns dict or None.
+
+    Lenient legacy path: swallows any failure and returns None. Prefer guarded_predict()
+    for the live signal bot so a CLI failure is distinguishable from a quiet market (§4.1a).
+    """
     try:
-        out = subprocess.run([claude_cmd(), "-p", prompt], capture_output=True,
+        out = subprocess.run([claude_cmd(), "-p", _build_prompt(snapshot)], capture_output=True,
                              text=True, timeout=timeout).stdout
     except Exception:
         return None
     return _parse(out)
 
 
-if __name__ == "__main__":  # offline parse self-check (no CLI call)
+def guarded_predict(snapshot, timeout=180):
+    """§4.1a call path — the one the live signal bot uses.
+
+    Returns the parsed trade call (dict) or None/FLAT for a *clean* run that simply found
+    no confident setup ("no signal"). RAISES PredictorUnavailable when the CLI failed as a
+    transport — non-zero returncode, subprocess.TimeoutExpired, or a recognizable
+    rate-limit/refusal in stderr — so the caller can increment its consecutive-failure
+    counter and drive the exponential LLM cooldown. A quiet market (None) is never
+    conflated with a broken predictor (raise).
+    """
+    try:
+        proc = subprocess.run([claude_cmd(), "-p", _build_prompt(snapshot)], capture_output=True,
+                              text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise PredictorUnavailable(f"claude CLI timed out after {timeout}s") from e
+    except OSError as e:                       # CLI missing / not launchable == unavailable
+        raise PredictorUnavailable(f"claude CLI could not be launched: {e}") from e
+    if proc.returncode != 0:
+        raise PredictorUnavailable(
+            f"claude CLI exited {proc.returncode}: {_short(proc.stderr)}")
+    if _looks_unavailable(proc.stderr):
+        raise PredictorUnavailable(f"claude CLI throttled/refused: {_short(proc.stderr)}")
+    return _parse(proc.stdout)               # clean run: dict, or None/FLAT == "no signal"
+
+
+if __name__ == "__main__":  # offline self-checks (subprocess is mocked; no real CLI call)
+    # --- existing parse self-check (unchanged, must still pass) ---
     ok = _parse('noise before {"dir":"BUY","conf":70,"sl_usd":8,"tp_usd":16,"why":"EMA up"} noise after')
     assert ok["direction"] == "BUY" and ok["tp_usd"] == 16.0, ok
     assert _parse('{"dir":"NONE","conf":20,"sl_usd":0,"tp_usd":0,"why":"unclear"}')["direction"] == "NONE"
     assert _parse("no json here") is None
     assert _parse('{"dir":"MAYBE"}') is None
     print("predictor parse self-check OK:", ok)
+
+    # --- §4.1a: PredictorUnavailable (transport failure) vs None/FLAT ("no signal") ---
+    # subprocess.run is monkeypatched throughout so NO real `claude` process is spawned.
+    class _FakeCompleted:
+        def __init__(self, returncode=0, stdout="", stderr=""):
+            self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+    _real_run = subprocess.run
+
+    def _raises(exc):
+        raise exc
+
+    try:
+        # 1) non-zero exit -> PredictorUnavailable
+        subprocess.run = lambda *a, **k: _FakeCompleted(returncode=1, stdout="", stderr="boom")
+        try:
+            guarded_predict("snap")
+            raise AssertionError("non-zero exit must raise PredictorUnavailable")
+        except PredictorUnavailable:
+            pass
+
+        # 2) subprocess.TimeoutExpired -> PredictorUnavailable
+        subprocess.run = lambda *a, **k: _raises(subprocess.TimeoutExpired("claude", k.get("timeout", 1)))
+        try:
+            guarded_predict("snap", timeout=1)
+            raise AssertionError("timeout must raise PredictorUnavailable")
+        except PredictorUnavailable:
+            pass
+
+        # 3) rate-limit/refusal in stderr -> PredictorUnavailable (even if stdout has JSON)
+        subprocess.run = lambda *a, **k: _FakeCompleted(
+            returncode=0, stdout='{"dir":"BUY","conf":90,"sl_usd":5,"tp_usd":10,"why":"x"}',
+            stderr="Error: rate limit exceeded (429), please try again later")
+        try:
+            guarded_predict("snap")
+            raise AssertionError("rate-limit stderr must raise PredictorUnavailable")
+        except PredictorUnavailable:
+            pass
+
+        # 4) missing CLI (OSError) -> PredictorUnavailable
+        subprocess.run = lambda *a, **k: _raises(FileNotFoundError("claude"))
+        try:
+            guarded_predict("snap")
+            raise AssertionError("unlaunchable CLI must raise PredictorUnavailable")
+        except PredictorUnavailable:
+            pass
+
+        # 5) clean run, no parseable JSON -> None ("no signal"), NOT raised
+        subprocess.run = lambda *a, **k: _FakeCompleted(
+            returncode=0, stdout="market looks unclear, sitting this one out", stderr="")
+        assert guarded_predict("snap") is None, "clean-but-empty parse must return None, not raise"
+
+        # 6) clean run, explicit NONE verdict -> dict(direction=NONE) == a clean 'no signal'
+        subprocess.run = lambda *a, **k: _FakeCompleted(
+            returncode=0, stdout='{"dir":"NONE","conf":10,"sl_usd":0,"tp_usd":0,"why":"flat"}', stderr="")
+        r = guarded_predict("snap")
+        assert r is not None and r["direction"] == "NONE", r
+
+        # 7) clean run, confident BUY -> parsed dict returned unchanged
+        subprocess.run = lambda *a, **k: _FakeCompleted(
+            returncode=0, stdout='{"dir":"BUY","conf":72,"sl_usd":8,"tp_usd":16,"why":"trend up"}', stderr="")
+        r = guarded_predict("snap")
+        assert r["direction"] == "BUY" and r["conf"] == 72.0, r
+    finally:
+        subprocess.run = _real_run
+
+    print("predictor §4.1a unavailable-vs-no-signal self-check OK")
