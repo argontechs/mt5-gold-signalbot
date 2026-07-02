@@ -26,3 +26,4 @@ scratch/
 tmp/
 .scratch/
 .DS_Store
+.superpowers/

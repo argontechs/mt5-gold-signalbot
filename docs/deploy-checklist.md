@@ -51,3 +51,33 @@ Two safety invariants hold in code and must stay true: the signal bot is **read-
 - Stop the signal bot: it's read-only, so stopping it changes nothing on any account.
 - Unset `DEMO_MT5_PATH`/`DEMO_EXPECTED_LOGIN` to revert the demo bot to prior behavior.
 - The dashboard is a separate box; stopping it doesn't touch trading.
+
+## Live trading bot (spec: docs/superpowers/specs/2026-07-02-live-trading-bot-design.md)
+
+Envelope (user-chosen): 0.03 lots · $50/day cap · $200 equity kill-switch · 1 position · magic 770427.
+
+### One-time, by hand (on the VPS)
+1. Stop the demo bot process / Task Scheduler entry (its terminal becomes the live one).
+2. Default terminal `C:\Program Files\MetaTrader 5\terminal64.exe` → File → Login to Trade
+   Account → **30157**, MASTER password, server STMarket-Live.
+   (`C:\MT5-Live` stays on the investor password for the signal bot — do not touch.)
+3. Enable AutoTrading (toolbar) + Tools → Options → Expert Advisors → allow algo trading.
+
+### Deploy
+4. `git pull` in the repo; activate the venv.
+5. Set env (System or the runner script):
+   `LIVE_MT5_PATH=C:\Program Files\MetaTrader 5\terminal64.exe`
+   `LIVE_EXPECTED_LOGIN=30157`
+   `LIVE_TRADING=YES`
+   (existing `TELEGRAM_TOKEN` / `TELEGRAM_CHAT_ID` stay.)
+6. `python tools\preflight_live.py` — must print `PREFLIGHT OK` (no LLM, no order).
+7. First session SUPERVISED: `python -m bot.live_run` from the repo root, watch Telegram
+   for the startup message and the first decision. Kill any time with Ctrl+C — open
+   positions keep their broker-side SL/TP.
+8. After a clean supervised session: add a Task Scheduler entry (At startup, repo root,
+   venv python, `-m bot.live_run`).
+
+### Controls
+- Pause: `python tools\enable_live.py set "reason"` · Resume: `... clear` · Check: `... status`
+- The $200 kill switch sets the same flag automatically and Telegrams you; it is NEVER
+  auto-cleared.
