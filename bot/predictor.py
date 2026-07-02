@@ -91,27 +91,28 @@ def _parse(out):
         return None
 
 
-def _build_prompt(snapshot):
-    return (f"You are an expert forex trader. {KB}\n\n{snapshot}\n\n"
+def _build_prompt(snapshot, kb_block=""):
+    mid = f"\n\n{kb_block}" if kb_block else ""
+    return (f"You are an expert forex trader. {KB}\n\n{snapshot}{mid}\n\n"
             "Predict the next ~24 hours. Reply with ONLY one JSON object, no other text:\n"
             '{"dir":"BUY"|"SELL"|"NONE","conf":0-100,"sl_usd":number,"tp_usd":number,"why":"one short sentence"}')
 
 
-def predict(snapshot, timeout=180):
+def predict(snapshot, timeout=180, kb_block=""):
     """Call the Claude CLI (subscription) for a trade call. Returns dict or None.
 
     Lenient legacy path: swallows any failure and returns None. Prefer guarded_predict()
     for the live signal bot so a CLI failure is distinguishable from a quiet market (§4.1a).
     """
     try:
-        out = subprocess.run([claude_cmd(), "-p", _build_prompt(snapshot)], capture_output=True,
+        out = subprocess.run([claude_cmd(), "-p", _build_prompt(snapshot, kb_block)], capture_output=True,
                              text=True, timeout=timeout).stdout
     except Exception:
         return None
     return _parse(out)
 
 
-def guarded_predict(snapshot, timeout=180):
+def guarded_predict(snapshot, timeout=180, kb_block=""):
     """§4.1a call path — the one the live signal bot uses.
 
     Returns the parsed trade call (dict) or None/FLAT for a *clean* run that simply found
@@ -122,7 +123,7 @@ def guarded_predict(snapshot, timeout=180):
     conflated with a broken predictor (raise).
     """
     try:
-        proc = subprocess.run([claude_cmd(), "-p", _build_prompt(snapshot)], capture_output=True,
+        proc = subprocess.run([claude_cmd(), "-p", _build_prompt(snapshot, kb_block)], capture_output=True,
                               text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise PredictorUnavailable(f"claude CLI timed out after {timeout}s") from e
