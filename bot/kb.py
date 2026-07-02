@@ -145,15 +145,20 @@ def aggregates(con, bars):
         by_sess.setdefault(_session(r["hour_utc"]), []).append(r["hit"])
     for name, hs in sorted(by_sess.items()):
         lines.append(f"- {name} session: {sum(hs)}/{len(hs)} correct")
-    for label, acct in (("live", 30157), ("demo", 109093085)):
+    # Live: exact match to 30157. Demo: NULL or any non-30157 account.
+    for label, where_clause in (("live", "t.account_login=30157"),
+                                ("demo", "(t.account_login IS NULL OR t.account_login != 30157)")):
         result = con.execute(
-            "SELECT COUNT(*), COALESCE(SUM(t.pnl),0), COALESCE(SUM(p.sl_usd * 100 * t.lots),0.01) "
+            "SELECT COUNT(*), COALESCE(SUM(t.pnl),0), COALESCE(SUM(p.sl_usd * 100 * t.lots),NULL) "
             "FROM trades t JOIN predictions p ON t.pred_id = p.id "
-            "WHERE t.status='closed' AND t.account_login=?", (acct,)).fetchone()
+            f"WHERE t.status='closed' AND {where_clause}").fetchone()
         if result[0]:
             count, total_pnl, total_risk = result
-            avg_r = total_pnl / total_risk if total_risk else 0
-            lines.append(f"- {label} closed trades: {count}, expectancy {avg_r:+.2f}R, pnl ${total_pnl:+.2f}")
+            if total_risk and total_risk > 0:
+                avg_r = round(total_pnl / total_risk, 2)
+                lines.append(f"- {label} closed trades: {count}, expectancy {avg_r:+.2f}R, pnl ${total_pnl:+.2f}")
+            else:
+                lines.append(f"- {label} closed trades: {count}, pnl ${total_pnl:+.2f}")
     return lines
 
 

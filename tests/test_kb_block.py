@@ -87,3 +87,27 @@ def test_kb_block_assembles_all_sections():
     assert block.startswith("YOUR TRACK RECORD")
     assert "Similar past setups" in block and "some lesson" in block
     assert block.rstrip().endswith("History is context; judge the current setup on its own merits.")
+
+
+def test_aggregates_counts_null_login_as_demo():
+    """Verify that trades with account_login=NULL are bucketed as demo, not dropped."""
+    con = _con()
+    bars = [{"ts": 1000.0 + i * 3600, "close": 100.0 + i} for i in range(4)]
+
+    # Create two trades: one with NULL account_login, one with 30157 (live)
+    for i, acct in enumerate([None, 30157]):
+        ts = 1000.0 + i * 3600
+        pid = journal.log_prediction(con, "BUY", 65, 5, 10, "w", "s", ts=ts,
+                                     ref_price=100.0 + i, ref_ts=ts)
+        kb.capture(con, pid, {"rsi": 60.0, "adx": 30.0, "atr": 5.0, "ema_spread": 1.0,
+                              "hour_utc": 9, "dow": 2, "spread_pts": 38.0,
+                              "price": 100.0 + i}, ts=ts)
+        journal.open_trade(con, pid, "XAUUSD.stp", "BUY", 0.03, 100.0 + i,
+                           95.0, 110.0, ticket=100 + i, ts=ts, account_login=acct)
+        journal.close_trade(con, 100 + i, 100.0, +30.0, ts=ts + 60)
+
+    text = "\n".join(kb.aggregates(con, bars))
+    # NULL login trade should be in demo bucket
+    assert "demo closed trades: 1" in text
+    # 30157 trade should be in live bucket
+    assert "live closed trades: 1" in text
