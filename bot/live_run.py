@@ -243,11 +243,18 @@ def main():
     budget = default_budget()
     send_telegram(f"🚀 LIVE bot started: #{LIVE_LOGIN} {sym}, {risk.LOTS} lots, "
                   f"daily cap ${risk.DAILY_CAP_USD:.0f}, floor ${risk.EQUITY_FLOOR_USD:.0f}, "
-                  f"magic {MAGIC}")
+                  f"magic {MAGIC} — /help for commands")
+    from bot import telegram_commands
+    tg_ctx = {"con": con, "login": LIVE_LOGIN,
+              "equity": lambda: mt5.account_info().equity,
+              "floating": lambda: floating_pnl(mt5, sym),
+              "open_positions": lambda: open_positions(mt5, sym),
+              "realized_today": lambda: realized_today(con, LIVE_LOGIN, time.time())}
     errors = 0
     while True:
         try:
             journal.set_state(con, "instance_heartbeat_ts", time.time())
+            telegram_commands.process(con, tg_ctx)   # answer /status etc.; never raises past _api
             # poll_maintenance (close-sync) MUST run BEFORE the new-bar decision below: it
             # syncs any position MT5 closed while the bot was down/since the last poll into
             # the journal as status='closed', so decide_and_trade's realized_today (the daily
@@ -262,6 +269,7 @@ def main():
                 if journal.get_state(con, "last_bar_ts") != bar_ts:   # crash-safe dedup
                     journal.set_state(con, "last_bar_ts", bar_ts)
                     tag = decide_and_trade(mt5, con, sym, df, budget)
+                    journal.set_state(con, "last_decision", f"{df.index[-1]} -> {tag}")
                     print(f"[live] {df.index[-1]} -> {tag}")
             errors = 0
         except Exception as ex:
