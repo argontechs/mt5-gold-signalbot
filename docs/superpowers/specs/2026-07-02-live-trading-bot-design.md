@@ -49,6 +49,8 @@ Existing demo predictions/trades **seed the KB**: retrieval and aggregates use a
 6. LLM call sanity: direction ∈ {BUY, SELL}, `conf ≥ dynamic threshold`, `2 ≤ sl_usd ≤ 20`, `2 ≤ tp_usd ≤ 40`.
 7. `order_check` margin validation passes for 0.03 lots.
 
+**Tier-1 cost-hygiene amendment (2026-07-02, user-approved):** SL floor raised $2→$4 (~10× spread; the fixed $0.38/oz toll is a 19% handicap on a $2 stop), spread ceiling tightened 60→48 pts (normal ≈38), new gate `rr<1.5` (TP ≥ 1.5× SL so wider targets amortize the spread), new gate `rollover` (no entries 21:00–22:59 UTC — NY close/daily rollover thin book). All deterministic; `check_gates` gains a required `hour_utc` argument.
+
 **Dynamic confidence threshold (deterministic learning):** base 60. Over the last 20 scored predictions (via `score_predictions` logic): hit-rate < 45% → 70; < 40% → 75; recovery to ≥ 50% → back to 60. Pure table-driven function, unit-tested.
 
 Every gate rejection is journaled with its reason — skips are data too.

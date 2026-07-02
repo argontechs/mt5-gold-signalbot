@@ -111,7 +111,8 @@ def _decide(con, mt5, call, placed):
         mt5, con, "XAUUSD.stp", df,
         budget=type("B", (), {"acquire": staticmethod(lambda caller: True)})(),
         send=lambda text: None, run_predict=lambda snap, kb_block="": call,
-        place=lambda *a, **k: placed(*a, **k))
+        place=lambda *a, **k: placed(*a, **k),
+        now_ts=1782986400.0)   # pinned 2026-07-02 10:00 UTC — outside the rollover blackout
 
 
 def test_gate_rejection_is_journaled_not_traded():

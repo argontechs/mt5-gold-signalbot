@@ -116,11 +116,12 @@ def assert_single_instance(con, now, stale_after=3 * POLL_SEC):
 
 
 def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
-                     run_predict=guarded_predict, place=None):
-    """One closed bar's full decision path. Returns an outcome tag (journaled upstream)."""
+                     run_predict=guarded_predict, place=None, now_ts=None):
+    """One closed bar's full decision path. Returns an outcome tag (journaled upstream).
+    `now_ts` is injectable so tests aren't hostage to the wall clock (rollover gate)."""
     from bot import executor                                # lazy: order code
     place = place or executor.place_order
-    now = time.time()
+    now = now_ts or time.time()
 
     cooldown = float(journal.get_state(con, "llm_cooldown_until", "0"))
     if now < cooldown:
@@ -163,7 +164,7 @@ def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
         floating=floating_pnl(mt5, sym),
         open_positions=open_positions(mt5, sym),
         spread_pts=spread_points(mt5, sym),
-        call=call, conf_min=conf_min)
+        call=call, conf_min=conf_min, hour_utc=feats["hour_utc"])
     if not ok:
         print(f"[live] gate rejected: {reason} ({call['direction']} conf{call['conf']:.0f})")
         if reason == "daily_cap" and journal.get_state(con, "daily_cap_day") != str(int(now // 86_400)):

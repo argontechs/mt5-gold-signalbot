@@ -9,15 +9,18 @@ LOTS = 0.03
 DAILY_CAP_USD = 50.0
 EQUITY_FLOOR_USD = 200.0
 MAX_POSITIONS = 1
-SPREAD_MAX_PTS = 60
-SL_MIN, SL_MAX = 2.0, 20.0
+SPREAD_MAX_PTS = 48               # normal ~38pts; was 60 — reject news/rollover spikes sooner
+SL_MIN, SL_MAX = 4.0, 20.0        # SL floor ~10x spread; on a $2 stop the $0.38 toll is a 19% handicap
 TP_MIN, TP_MAX = 2.0, 40.0
+RR_MIN = 1.5                      # TP >= 1.5x SL: wider targets amortize the fixed spread toll
+ROLLOVER_UTC_HOURS = (21, 22)     # NY close / daily rollover: thin book, wide spreads, bad fills
 BASE_CONF = 60
 
 
 def check_gates(*, kill_flag, equity, realized_today, floating, open_positions,
-                spread_pts, call, conf_min):
-    """Ordered gates (spec §4). Returns (ok, reason). `call` is the predictor dict or None."""
+                spread_pts, call, conf_min, hour_utc):
+    """Ordered gates (spec §4 + Tier-1 cost hygiene). Returns (ok, reason).
+    `call` is the predictor dict or None; `hour_utc` is the decision hour (0-23)."""
     if kill_flag:
         return False, "kill_flag"
     if equity < EQUITY_FLOOR_USD:
@@ -26,6 +29,8 @@ def check_gates(*, kill_flag, equity, realized_today, floating, open_positions,
         return False, "daily_cap"
     if open_positions >= MAX_POSITIONS:
         return False, "max_positions"
+    if hour_utc in ROLLOVER_UTC_HOURS:
+        return False, "rollover"
     if spread_pts > SPREAD_MAX_PTS:
         return False, "spread"
     if not call or call.get("direction") not in ("BUY", "SELL"):
@@ -36,6 +41,8 @@ def check_gates(*, kill_flag, equity, realized_today, floating, open_positions,
         return False, "sl_bounds"
     if not (TP_MIN <= call["tp_usd"] <= TP_MAX):
         return False, "tp_bounds"
+    if call["tp_usd"] < RR_MIN * call["sl_usd"]:
+        return False, f"rr<{RR_MIN}"
     return True, "ok"
 
 
@@ -58,9 +65,13 @@ if __name__ == "__main__":  # runnable self-check
     ok, r = check_gates(kill_flag=False, equity=390, realized_today=0, floating=0,
                         open_positions=0, spread_pts=38,
                         call={"direction": "BUY", "conf": 65, "sl_usd": 5, "tp_usd": 10},
-                        conf_min=60)
+                        conf_min=60, hour_utc=10)
     assert (ok, r) == (True, "ok"), (ok, r)
     assert check_gates(kill_flag=True, equity=390, realized_today=0, floating=0,
-                       open_positions=0, spread_pts=38, call=None, conf_min=60)[1] == "kill_flag"
+                       open_positions=0, spread_pts=38, call=None, conf_min=60,
+                       hour_utc=10)[1] == "kill_flag"
+    assert check_gates(kill_flag=False, equity=390, realized_today=0, floating=0,
+                       open_positions=0, spread_pts=38, call=None, conf_min=60,
+                       hour_utc=21)[1] == "rollover"
     assert dynamic_conf_min(0.39) == 75 and dynamic_conf_min(None) == 60
     print("risk self-check OK")
