@@ -15,7 +15,7 @@ def check(name, fn):
         detail = fn()
         CHECKS.append(True)
         print(f"PASS  {name}" + (f" — {detail}" if detail else ""))
-    except Exception as ex:
+    except (Exception, SystemExit) as ex:
         CHECKS.append(False)
         print(f"FAIL  {name} — {ex}")
 
@@ -67,7 +67,16 @@ def main():
 
     check("journal DB migrated + KB tables", _db)
     check("claude budget file", lambda: default_budget().describe())
-    check("telegram ping", lambda: send_telegram("✅ live-bot preflight OK"))
+
+    def _telegram():
+        token = os.environ.get("TELEGRAM_TOKEN")
+        chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+        if not token or not chat_id:
+            raise RuntimeError("TELEGRAM_TOKEN and/or TELEGRAM_CHAT_ID not set")
+        send_telegram("✅ live-bot preflight OK")
+        return "notification sent"
+
+    check("telegram ping", _telegram)
 
     if not all(CHECKS):
         raise SystemExit(f"\nPREFLIGHT FAILED ({CHECKS.count(False)}/{len(CHECKS)} checks)")
