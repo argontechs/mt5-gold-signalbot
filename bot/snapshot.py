@@ -112,8 +112,11 @@ def build_account_snapshot(mt5, server_offset,
         })
 
     # --- closed deals over the window (broker time -> UTC), newest-first ----------
-    to_dt = datetime.now(timezone.utc)
-    from_dt = to_dt - timedelta(days=window_days)
+    # MT5 interprets this range in the terminal's SERVER time (ahead of UTC), so a UTC "now"
+    # upper bound silently drops the most-recent deals. Pad to_dt a day forward to capture them
+    # (no future deals exist); each deal's real time_close is still tagged in UTC below.
+    to_dt = datetime.now(timezone.utc) + timedelta(days=1)
+    from_dt = to_dt - timedelta(days=window_days + 1)
     deals = list(mt5.history_deals_get(from_dt, to_dt) or [])
 
     deal_buy = getattr(mt5, "DEAL_TYPE_BUY", 0)
