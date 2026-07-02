@@ -15,12 +15,26 @@ TP_MIN, TP_MAX = 2.0, 40.0
 RR_MIN = 1.5                      # TP >= 1.5x SL: wider targets amortize the fixed spread toll
 ROLLOVER_UTC_HOURS = (21, 22)     # NY close / daily rollover: thin book, wide spreads, bad fills
 BASE_CONF = 60
+# Tier-2 bucket gate — thresholds PRE-REGISTERED 2026-07-02, before live data existed:
+# a (direction, session) bucket may only be judged at >=20 scored samples, and blocks
+# below a 35% hit rate (P(<=6/20) ~= 5.8% for a fair coin — low false-block risk).
+BUCKET_MIN_N = 20
+BUCKET_MAX_HIT = 0.35
+
+
+def blocked_bucket(direction, session, bucket_stats):
+    """Tier-2 deterministic learning gate: returns True when this (direction, session)
+    bucket has proven itself bad per the pre-registered thresholds above.
+    `bucket_stats`: {(direction, session): (hits, n)} from kb.bucket_hit_rates."""
+    hits, n = bucket_stats.get((direction, session), (0, 0))
+    return n >= BUCKET_MIN_N and (hits / n) < BUCKET_MAX_HIT
 
 
 def check_gates(*, kill_flag, equity, realized_today, floating, open_positions,
-                spread_pts, call, conf_min, hour_utc):
-    """Ordered gates (spec §4 + Tier-1 cost hygiene). Returns (ok, reason).
-    `call` is the predictor dict or None; `hour_utc` is the decision hour (0-23)."""
+                spread_pts, call, conf_min, hour_utc, bad_bucket=None):
+    """Ordered gates (spec §4 + Tier-1 cost hygiene + Tier-2 bucket). Returns (ok, reason).
+    `call` is the predictor dict or None; `hour_utc` is the decision hour (0-23);
+    `bad_bucket` is None or a label like "London:BUY" when blocked_bucket() fired."""
     if kill_flag:
         return False, "kill_flag"
     if equity < EQUITY_FLOOR_USD:
@@ -37,6 +51,8 @@ def check_gates(*, kill_flag, equity, realized_today, floating, open_positions,
         return False, "no_call"
     if call["conf"] < conf_min:
         return False, f"conf<{conf_min}"
+    if bad_bucket:
+        return False, f"bucket:{bad_bucket}"
     if not (SL_MIN <= call["sl_usd"] <= SL_MAX):
         return False, "sl_bounds"
     if not (TP_MIN <= call["tp_usd"] <= TP_MAX):

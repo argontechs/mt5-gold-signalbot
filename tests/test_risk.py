@@ -56,6 +56,21 @@ def test_boundaries_are_inclusive():
     assert _gates(call={**GOOD_CALL, "sl_usd": 6.0, "tp_usd": 9.0})[0]   # rr exactly 1.5 ok
 
 
+def test_bucket_gate_rejects_with_label():
+    ok, r = _gates(bad_bucket="Asia:BUY")
+    assert not ok and r == "bucket:Asia:BUY"
+    assert _gates(bad_bucket=None) == (True, "ok")
+
+
+def test_blocked_bucket_preregistered_thresholds():
+    stats = {("BUY", "Asia"): (6, 20)}                       # 30% over 20 -> block
+    assert risk.blocked_bucket("BUY", "Asia", stats)
+    assert not risk.blocked_bucket("SELL", "Asia", stats)    # no data -> never block
+    assert not risk.blocked_bucket("BUY", "London", stats)
+    assert not risk.blocked_bucket("BUY", "Asia", {("BUY", "Asia"): (6, 19)})   # n<20
+    assert not risk.blocked_bucket("BUY", "Asia", {("BUY", "Asia"): (7, 20)})   # 35% not <35%
+
+
 def test_dynamic_conf_min_ladder_and_hysteresis():
     assert risk.dynamic_conf_min(None) == 60          # not enough data -> base
     assert risk.dynamic_conf_min(0.39) == 75

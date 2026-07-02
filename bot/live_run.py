@@ -157,6 +157,10 @@ def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
     conf_min = risk.dynamic_conf_min(kb.recent_hit_rate(con, bars), prev=prev_conf)
     journal.set_state(con, "conf_min", conf_min)
 
+    sess = kb.session_name(feats["hour_utc"])
+    bad_bucket = (f"{sess}:{call['direction']}" if risk.blocked_bucket(
+        call["direction"], sess, kb.bucket_hit_rates(con, bars)) else None)
+
     ok, reason = risk.check_gates(
         kill_flag=journal.get_state(con, "kill_flag") == "1",
         equity=mt5.account_info().equity,
@@ -164,7 +168,7 @@ def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
         floating=floating_pnl(mt5, sym),
         open_positions=open_positions(mt5, sym),
         spread_pts=spread_points(mt5, sym),
-        call=call, conf_min=conf_min, hour_utc=feats["hour_utc"])
+        call=call, conf_min=conf_min, hour_utc=feats["hour_utc"], bad_bucket=bad_bucket)
     if not ok:
         print(f"[live] gate rejected: {reason} ({call['direction']} conf{call['conf']:.0f})")
         if reason == "daily_cap" and journal.get_state(con, "daily_cap_day") != str(int(now // 86_400)):

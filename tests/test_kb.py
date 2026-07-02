@@ -52,6 +52,16 @@ def _seed_preds(con, n, hit_dirs):
     return bars
 
 
+def test_bucket_hit_rates_groups_by_direction_and_session():
+    con = _con()
+    bars = _seed_preds(con, 30, ["BUY", "SELL"])
+    buckets = kb.bucket_hit_rates(con, bars)
+    assert sum(n for _, n in buckets.values()) == 30           # every scored row bucketed
+    for (direction, session), (hits, n) in buckets.items():
+        assert session in ("Asia", "London", "NY")
+        assert hits == (n if direction == "BUY" else 0)        # up-tape: BUY hits, SELL misses
+
+
 def test_scored_rows_and_recent_hit_rate():
     con = _con()
     bars = _seed_preds(con, 30, ["BUY", "SELL"])   # alternating hit/miss (up-tape)

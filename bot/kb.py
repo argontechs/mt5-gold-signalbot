@@ -83,6 +83,21 @@ def _session(hour_utc):
     return "?"
 
 
+session_name = _session  # public alias — live_run uses it for the Tier-2 bucket gate
+
+
+def bucket_hit_rates(con, bars, limit=200):
+    """Scored history bucketed by (direction, session) -> (hits, n).
+    Feeds risk.blocked_bucket (Tier-2 deterministic gate). Demo history counts —
+    same predictor, and the pre-registered n>=20 floor guards against noise."""
+    out = {}
+    for r in scored_rows(con, bars, limit=limit):
+        k = (r["direction"], _session(r["hour_utc"]))
+        h, n = out.get(k, (0, 0))
+        out[k] = (h + (1 if r["hit"] else 0), n + 1)
+    return out
+
+
 def _vec(feats):
     h = 2 * math.pi * feats["hour_utc"] / 24.0
     return [float(feats[k]) for k in _SIM_KEYS] + [math.sin(h), math.cos(h)]
