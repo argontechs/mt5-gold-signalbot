@@ -49,12 +49,21 @@ def place_order(symbol, direction, lots, sl_usd, tp_usd, magic, deviation=20):
     return res.order, entry
 
 
-def sync_closed(con, journal, magic, symbol):
-    """Find bot trades that MT5 has closed (hit SL/TP) and record their outcome in the journal."""
+def sync_closed(con, journal, magic, symbol, account_login=None):
+    """Find bot trades that MT5 has closed (hit SL/TP) and record their outcome in the journal.
+
+    `account_login`, when given, scopes the open-tickets lookup to that account so a stale
+    'open' row belonging to a different account (e.g. a demo-era row still sitting in a live
+    journal) is never adopted/closed here. Default None preserves prior (demo bot) behavior.
+    """
     import MetaTrader5 as mt5
     from datetime import datetime, timedelta, timezone
-    open_tickets = {r[0] for r in con.execute(
-        "SELECT ticket FROM trades WHERE status='open'").fetchall()}
+    sql = "SELECT ticket FROM trades WHERE status='open'"
+    args = ()
+    if account_login is not None:
+        sql += " AND account_login=?"
+        args = (account_login,)
+    open_tickets = {r[0] for r in con.execute(sql, args).fetchall()}
     if not open_tickets:
         return
     live = {p.ticket for p in (mt5.positions_get(symbol=symbol) or []) if p.magic == magic}

@@ -61,3 +61,26 @@ def test_scored_rows_and_recent_hit_rate():
     hr = kb.recent_hit_rate(con, bars, n=20)
     assert hr is not None and math.isclose(hr, 0.5)
     assert kb.recent_hit_rate(_con(), bars, n=20) is None       # empty journal -> None
+
+
+def test_scored_rows_excludes_none_direction_from_newest_limit_window():
+    """NONE predictions (LLM abstained) must not consume the SQL "newest-limit" window ahead
+    of directional ones. recent_hit_rate(n=20) uses limit=max(n*3,60)=60; seed 20 directional
+    calls OLDEST and ~40 NONE calls NEWEST (70 total) so the pre-fix unfiltered "newest 60"
+    window contains only 10 of the 20 directional rows -> len(rows)<20 -> None. With the
+    WHERE direction IN ('BUY','SELL') filter applied at the SQL level, all 20 directional
+    rows are found regardless of how many NONE rows are newer."""
+    con = _con()
+    n_directional, n_none = 20, 50
+    total = n_directional + n_none
+    bars = [{"ts": 1000.0 + i * 3600, "close": 100.0 + i} for i in range(total + 2)]
+    for i in range(n_directional):                     # oldest: directional
+        ts = 1000.0 + i * 3600
+        journal.log_prediction(con, "BUY", 65, 5, 10, "t", "s", ts=ts,
+                               ref_price=100.0 + i, ref_ts=ts)
+    for i in range(n_directional, total):               # newest: NONE (abstained)
+        ts = 1000.0 + i * 3600
+        journal.log_prediction(con, "NONE", 0, 0, 0, "t", "s", ts=ts,
+                               ref_price=100.0 + i, ref_ts=ts)
+    hr = kb.recent_hit_rate(con, bars, n=20)
+    assert hr is not None

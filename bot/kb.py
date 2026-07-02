@@ -49,6 +49,7 @@ def scored_rows(con, bars, limit=200):
     against `bars` (same join semantics as score_predictions, applied per row)."""
     rows = con.execute(
         "SELECT ts, direction, conf, ref_price, ref_ts FROM predictions "
+        "WHERE direction IN ('BUY','SELL') "
         "ORDER BY COALESCE(ref_ts, ts) DESC LIMIT ?", (limit,)).fetchall()
     out = []
     for ts, direction, conf, ref_price, ref_ts in rows:
@@ -218,8 +219,15 @@ def journal_dump(con, limit=100):
 
 def distill(con, run_cli, timeout=300):
     """One extra LLM call summarizing the journal into lessons. Advisory only (spec §5):
-    the stored text feeds prompts, never gates. Caller is responsible for budget.acquire."""
-    out = (run_cli(DISTILL_PROMPT + journal_dump(con), timeout) or "").strip()
+    the stored text feeds prompts, never gates. Caller is responsible for budget.acquire.
+
+    Guards against an empty journal_dump (e.g. closed trades exist but decision_context never
+    got captured for them) — sending an empty journal to the LLM would fabricate lessons from
+    nothing, so bail out WITHOUT calling run_cli."""
+    dump = journal_dump(con)
+    if not dump.strip():
+        return None
+    out = (run_cli(DISTILL_PROMPT + dump, timeout) or "").strip()
     if not out:
         return None
     add_lessons(con, out[:4000], _closed_count(con))

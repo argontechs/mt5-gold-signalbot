@@ -1,4 +1,7 @@
 """Live-loop guards and decision path — all with fakes, no MetaTrader5 needed."""
+import sys
+import types
+
 import pytest
 
 from bot import journal, live_run
@@ -89,6 +92,15 @@ def test_startup_happy_path_returns_symbol():
     assert live_run.startup_checks(FakeMT5(), ENV_OK)   # resolve_symbol fallback = "XAUUSD"
 
 
+def test_startup_refuses_env_pin_mismatched_with_pinned_live_login_constant():
+    """LIVE_EXPECTED_LOGIN and the connected account can agree with each other (99999 ==
+    99999) while both disagree with the hardcoded LIVE_LOGIN=30157 constant the journal/cap
+    accounting is written against — that must still refuse to start."""
+    env = {**ENV_OK, "LIVE_EXPECTED_LOGIN": "99999"}
+    with pytest.raises(SystemExit):
+        live_run.startup_checks(FakeMT5(FakeAcct(login=99999)), env)
+
+
 def _decide(con, mt5, call, placed):
     import pandas as pd
     df = pd.DataFrame({"Close": [4001.0] * 30, "High": [4002.0] * 30, "Low": [4000.0] * 30,
@@ -144,6 +156,47 @@ def test_kill_switch_sets_flag_on_low_equity():
     sent.clear()                                    # second breach: no re-alert spam
     live_run.check_kill_switch(FakeMT5(FakeAcct(equity=150.0)), con, send=sent.append)
     assert not sent
+
+
+def test_assert_single_instance_refuses_on_fresh_heartbeat_but_not_stale_or_absent():
+    con = _con()
+    now = 1_000_000.0
+    live_run.assert_single_instance(con, now)             # absent heartbeat -> passes
+    assert journal.get_state(con, "instance_heartbeat_ts") == str(now)
+
+    with pytest.raises(SystemExit):                        # 10s-old heartbeat -> refuse
+        live_run.assert_single_instance(con, now + 10)
+
+    live_run.assert_single_instance(con, now + 10_000)     # stale (>180s) -> passes, rewrites
+    assert journal.get_state(con, "instance_heartbeat_ts") == str(now + 10_000)
+
+
+def test_poll_maintenance_only_syncs_live_login_and_guards_none_r(monkeypatch):
+    """Seed one open demo-login trade and one open live-login trade. With no MT5 positions
+    and no deal history, poll_maintenance must close only the live-login row (never adopt/
+    close the stale demo row) and must not raise formatting the close message when grade_r
+    is None (NULL sl_usd, since these trades have no matching prediction row).
+
+    executor.sync_closed does its own `import MetaTrader5 as mt5` (real VPS module, not
+    injectable via the `mt5` argument), so stub sys.modules["MetaTrader5"] for the duration
+    of this test rather than needing the real package installed."""
+    con = _con()
+    journal.open_trade(con, None, "XAUUSD.stp", "BUY", 0.03, 4000.0, 3995.0, 4010.0,
+                       ticket=201, ts=1.0, account_login=30157)          # live
+    journal.open_trade(con, None, "XAUUSD.stp", "BUY", 0.03, 4000.0, 3995.0, 4010.0,
+                       ticket=202, ts=1.0, account_login=109093085)      # stale demo row
+
+    fake_mt5_module = types.SimpleNamespace(
+        positions_get=lambda symbol=None: [], history_deals_get=lambda frm, to: [])
+    monkeypatch.setitem(sys.modules, "MetaTrader5", fake_mt5_module)
+
+    sent = []
+    live_run.poll_maintenance(FakeMT5(), con, "XAUUSD.stp", send=sent.append,
+                              run_cli=lambda p, t: "", budget=None)
+
+    assert con.execute("SELECT status FROM trades WHERE ticket=201").fetchone()[0] == "closed"
+    assert con.execute("SELECT status FROM trades WHERE ticket=202").fetchone()[0] == "open"
+    assert any("n/a R" in s for s in sent)
 
 
 def test_realized_today_only_counts_todays_utc_closes():

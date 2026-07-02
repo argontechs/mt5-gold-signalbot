@@ -81,3 +81,8 @@ Envelope (user-chosen): 0.03 lots · $50/day cap · $200 equity kill-switch · 1
 - Pause: `python tools\enable_live.py set "reason"` · Resume: `... clear` · Check: `... status`
 - The $200 kill switch sets the same flag automatically and Telegrams you; it is NEVER
   auto-cleared.
+- Before first start: check `bot_journal.db` for stale `status='open'` rows from the demo era
+  (`SELECT ticket, account_login FROM trades WHERE status='open'`) and reconcile (close them
+  in the journal manually) so the live bot never adopts them.
+- The Task Scheduler runner should set `PYTHONIOENCODING=utf-8` (emoji/em-dash in console
+  output on cp1252 redirects).

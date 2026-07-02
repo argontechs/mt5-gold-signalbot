@@ -50,6 +50,10 @@ def startup_checks(mt5, env=None):
     if str(acct.login) != login.strip():
         raise SystemExit(f"REFUSING TO START: connected account #{acct.login} != "
                          f"LIVE_EXPECTED_LOGIN {login}.")
+    if login.strip() != str(LIVE_LOGIN):
+        raise SystemExit(f"REFUSING TO START: LIVE_EXPECTED_LOGIN {login} != pinned "
+                         f"LIVE_LOGIN {LIVE_LOGIN} — journal/cap accounting would mislabel "
+                         f"trades.")
     if acct.trade_mode != mt5.ACCOUNT_TRADE_MODE_REAL:
         raise SystemExit(f"REFUSING TO START: account #{acct.login} is not a REAL account.")
     if not mt5.terminal_info().trade_allowed:
@@ -97,6 +101,18 @@ def check_kill_switch(mt5, con, send=send_telegram):
         journal.set_state(con, "kill_reason", f"equity {eq:.2f} < {risk.EQUITY_FLOOR_USD}")
         send(f"🛑 KILL SWITCH: equity ${eq:.2f} < ${risk.EQUITY_FLOOR_USD:.0f}. "
              f"No new trades until you run tools/enable_live.py clear.")
+
+
+def assert_single_instance(con, now, stale_after=3 * POLL_SEC):
+    """Refuse to start a second live_run against the same journal. A fresh heartbeat
+    (written < stale_after seconds ago) means another instance is presumed alive — two
+    instances placing orders/reading the daily cap off the same DB would double-trade and
+    corrupt the cap accounting. Absent or stale -> claim the heartbeat and proceed."""
+    ts = journal.get_state(con, "instance_heartbeat_ts")
+    if ts is not None and now - float(ts) < stale_after:
+        raise SystemExit(f"another live_run appears active (heartbeat {now - float(ts):.0f}s "
+                         f"ago < {stale_after:.0f}s) — refusing to start a second instance.")
+    journal.set_state(con, "instance_heartbeat_ts", now)
 
 
 def decide_and_trade(mt5, con, sym, df, budget, send=send_telegram,
@@ -179,26 +195,40 @@ def _run_claude(prompt, timeout):
 
 
 def poll_maintenance(mt5, con, sym, send=send_telegram, run_cli=_run_claude, budget=None):
-    """Every-poll upkeep: close-sync, grade + notify closed trades, kill switch, lessons."""
+    """Every-poll upkeep: close-sync, grade + notify closed trades, kill switch, lessons.
+
+    All open-ticket lookups (here and in executor.sync_closed) are scoped to LIVE_LOGIN so a
+    stale demo-era 'open' row (different account_login) is never adopted-closed or Telegramed
+    as a LIVE result — it just sits there for manual reconciliation (deploy-checklist)."""
     from bot import executor
     before = {r[0] for r in con.execute(
-        "SELECT ticket FROM trades WHERE status='open'").fetchall()}
-    executor.sync_closed(con, journal, MAGIC, sym)
+        "SELECT ticket FROM trades WHERE status='open' AND account_login=?",
+        (LIVE_LOGIN,)).fetchall()}
+    executor.sync_closed(con, journal, MAGIC, sym, account_login=LIVE_LOGIN)
     for tk in before - {r[0] for r in con.execute(
-            "SELECT ticket FROM trades WHERE status='open'").fetchall()}:
+            "SELECT ticket FROM trades WHERE status='open' AND account_login=?",
+            (LIVE_LOGIN,)).fetchall()}:
         row = con.execute(
             "SELECT t.pnl, t.lots, p.sl_usd FROM trades t LEFT JOIN predictions p "
             "ON p.id=t.pred_id WHERE t.ticket=?", (tk,)).fetchone()
         if row:
             r = kb.grade_r(row[0], row[2], row[1])
+            r_txt = f"{r:+.1f}R" if r is not None else "n/a R"   # NULL sl_usd -> grade_r None
             s = journal.stats(con, account_login=LIVE_LOGIN)
             send(f"{'✅' if row[0] > 0 else '❌'} LIVE closed #{tk}: ${row[0]:+.2f} "
-                 f"({r:+.1f}R)\nlive so far: {s['closed_trades']} closed, "
+                 f"({r_txt})\nlive so far: {s['closed_trades']} closed, "
                  f"${s['total_pnl']:+.2f}, win {s['win_rate']:.0f}%")
     check_kill_switch(mt5, con, send)
-    if kb.should_distill(con) and (budget is None or budget.acquire("live")):
+    # Persisted backoff: a failing/empty distill (e.g. no decision_context rows yet) must not
+    # burn one budget.acquire("live") slot every 60s poll while should_distill stays True.
+    now = time.time()
+    backoff_until = float(journal.get_state(con, "distill_backoff_until", "0"))
+    if (kb.should_distill(con) and now >= backoff_until
+            and (budget is None or budget.acquire("live"))):
         if kb.distill(con, run_cli):
             send("🧠 lessons updated from the last 10 closed trades")
+        else:
+            journal.set_state(con, "distill_backoff_until", now + 3600)
 
 
 def main():
@@ -209,6 +239,7 @@ def main():
     sym = startup_checks(mt5)
     con = journal.connect()
     journal.ensure_kb_tables(con)
+    assert_single_instance(con, time.time())
     budget = default_budget()
     send_telegram(f"🚀 LIVE bot started: #{LIVE_LOGIN} {sym}, {risk.LOTS} lots, "
                   f"daily cap ${risk.DAILY_CAP_USD:.0f}, floor ${risk.EQUITY_FLOOR_USD:.0f}, "
@@ -216,6 +247,15 @@ def main():
     errors = 0
     while True:
         try:
+            journal.set_state(con, "instance_heartbeat_ts", time.time())
+            # poll_maintenance (close-sync) MUST run BEFORE the new-bar decision below: it
+            # syncs any position MT5 closed while the bot was down/since the last poll into
+            # the journal as status='closed', so decide_and_trade's realized_today (the daily
+            # cap gate) sees that loss. Running the decision first would let a same-day loss
+            # from a stale 'open' row hide from the $50 cap. This ordering also preserves
+            # poll_maintenance's own before/after ticket diff used for close notifications —
+            # do NOT add a second sync inside decide_and_trade, it would eat that diff.
+            poll_maintenance(mt5, con, sym, budget=budget)
             df = recent_df(mt5, sym)
             if df is not None:
                 bar_ts = str(df.index[-1].timestamp())
@@ -223,7 +263,6 @@ def main():
                     journal.set_state(con, "last_bar_ts", bar_ts)
                     tag = decide_and_trade(mt5, con, sym, df, budget)
                     print(f"[live] {df.index[-1]} -> {tag}")
-            poll_maintenance(mt5, con, sym, budget=budget)
             errors = 0
         except Exception as ex:
             errors += 1

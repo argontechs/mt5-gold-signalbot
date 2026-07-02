@@ -77,6 +77,30 @@ def test_distill_calls_cli_and_stores(monkeypatch):
     assert kb.distill(con, run_cli=lambda p, t: "") is None      # empty CLI -> no row
 
 
+def test_distill_skips_cli_when_journal_dump_is_empty():
+    """Closed trades exist but decision_context was never captured for them (the real DB's
+    shape today: closed demo trades, empty decision_context) — journal_dump() is then empty
+    and distill must return None WITHOUT calling the LLM (would otherwise fabricate lessons
+    from nothing)."""
+    con = _con()
+    pid = journal.log_prediction(con, "BUY", 65, 5, 10, "w", "s", ts=1.0,
+                                 ref_price=100.0, ref_ts=1.0)
+    journal.open_trade(con, pid, "XAUUSD.stp", "BUY", 0.03, 100.0, 95.0, 110.0,
+                       ticket=1, ts=1.0, account_login=30157)
+    journal.close_trade(con, 1, 110.0, +30.0, ts=2.0)
+    assert kb.journal_dump(con) == ""             # no decision_context rows -> empty dump
+
+    called = {"flag": False}
+
+    def flag_cli(prompt, timeout):
+        called["flag"] = True
+        return "- should never be produced"
+
+    assert kb.distill(con, run_cli=flag_cli) is None
+    assert not called["flag"]
+    assert kb.latest_lessons(con) is None
+
+
 def test_kb_block_assembles_all_sections():
     con = _con()
     bars = _seed(con, [(60, 30, "BUY", +30.0, 30157)] * 25)
